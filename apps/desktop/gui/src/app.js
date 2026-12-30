@@ -13,6 +13,8 @@
   var lastPairing = null; // {ok, error?} — outcome of the pairing push, re-rendered on language change
   var lastMethod = "apple_id"; // signing method used by the running install
   var twofaPrompt = null; // last 2FA prompt DTO — re-rendered on language change
+  var appVersion = null;  // from Tauri getVersion(); null outside the app
+  var updateState = null; // last update-check outcome — re-rendered on language change
 
   function $(id) { return document.getElementById(id); }
 
@@ -43,6 +45,8 @@
     renderCertOptions();
     renderStage();
     renderPairing();
+    renderVersion();
+    renderUpdate();
     if (twofaPrompt) renderTwofa();
   }
 
@@ -337,6 +341,119 @@
     }).finally(function () { btn.disabled = false; });
   }
 
+  // ---- version & updates ----
+  // The version comes from Tauri (tauri.conf.json) — the single source of
+  // truth; never hardcode it here. Updates are distributed as GitHub
+  // Releases tagged desktop-vX.Y.Z on the public repo (no Store listing).
+
+  var RELEASES_API = "https://api.github.com/repos/goddie9x/TSideload/releases?per_page=30";
+
+  function loadAppVersion() {
+    var app = window.__TAURI__ && window.__TAURI__.app;
+    if (!app || typeof app.getVersion !== "function") { renderVersion(); return; }
+    app.getVersion().then(function (v) {
+      appVersion = typeof v === "string" && v ? v : null;
+      renderVersion();
+    }).catch(function () { appVersion = null; renderVersion(); });
+  }
+
+  function renderVersion() {
+    var header = $("app_version");
+    if (header) {
+      header.hidden = !appVersion;
+      header.textContent = appVersion ? "v" + appVersion : "";
+    }
+    var about = $("about_version");
+    if (about) about.textContent = appVersion || t("update.version_unknown");
+  }
+
+  function renderUpdate() {
+    var msg = $("update_msg"), btn = $("open_release"), url = $("update_url");
+    if (!msg || !btn || !url) return;
+    var s = updateState;
+    btn.hidden = true;
+    url.hidden = true;
+    if (!s) { msg.textContent = ""; msg.className = "hint"; return; }
+    if (s.kind === "checking") {
+      msg.textContent = t("update.checking");
+      msg.className = "hint";
+    } else if (s.kind === "up_to_date") {
+      msg.textContent = t("update.up_to_date", { version: s.version });
+      msg.className = "ok";
+    } else if (s.kind === "available" || s.kind === "latest_found") {
+      msg.textContent = t(s.kind === "available" ? "update.available" : "update.latest_found",
+        { version: s.version });
+      msg.className = s.openFailed ? "err" : "ok";
+      if (s.openFailed) msg.textContent += " " + t("update.open_failed");
+      btn.hidden = !s.url;
+      url.hidden = !s.url;
+      url.textContent = s.url || "";
+    } else if (s.kind === "error") {
+      msg.textContent = t(s.key, s.vars || {});
+      msg.className = "err";
+    }
+  }
+
+  function onCheckUpdate() {
+    var btn = $("check_update");
+    btn.disabled = true;
+    updateState = { kind: "checking" };
+    renderUpdate();
+
+    var controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    var timer = controller ? setTimeout(function () { controller.abort(); }, 15000) : null;
+
+    fetch(RELEASES_API, {
+      headers: { "Accept": "application/vnd.github+json" },
+      cache: "no-store",
+      signal: controller ? controller.signal : undefined
+    }).then(function (r) {
+      if (r.status === 403 || r.status === 429) {
+        updateState = { kind: "error", key: "update.error_rate_limit" };
+        renderUpdate();
+        return null;
+      }
+      if (!r.ok) {
+        updateState = { kind: "error", key: "update.error_http", vars: { status: r.status } };
+        renderUpdate();
+        return null;
+      }
+      return r.json();
+    }).then(function (releases) {
+      if (!releases) return;
+      var result = window.TSideloadUpdate.evaluateUpdate(appVersion, releases);
+      if (result.status === "no_release") {
+        updateState = { kind: "error", key: "update.error_no_release" };
+      } else if (result.status === "update_available") {
+        updateState = { kind: "available", version: result.latest.version, url: result.latest.url };
+      } else if (result.status === "unknown_current") {
+        updateState = { kind: "latest_found", version: result.latest.version, url: result.latest.url };
+      } else {
+        updateState = { kind: "up_to_date", version: result.latest.version };
+      }
+      renderUpdate();
+    }).catch(function () {
+      // Network failure, timeout/abort, or malformed JSON.
+      updateState = { kind: "error", key: "update.error_network" };
+      renderUpdate();
+    }).finally(function () {
+      if (timer) clearTimeout(timer);
+      btn.disabled = false;
+    });
+  }
+
+  function onOpenRelease() {
+    if (!updateState || !updateState.url) return;
+    var core = tauriCore();
+    var fail = function () {
+      updateState.openFailed = true;
+      renderUpdate();
+    };
+    if (!core) { fail(); return; }
+    // tauri-plugin-opener command; capability + plugin init live in src-tauri.
+    core.invoke("plugin:opener|open_url", { url: updateState.url }).catch(fail);
+  }
+
   // ---- 2FA dialog ----
   // Same contract as the `tsd` CLI: when the prompt has `unknown` set, code
   // entry is refused upstream — only method selection / abort are offered.
@@ -407,6 +524,8 @@
   $("do_install").addEventListener("click", onInstall);
   $("push_pairing").addEventListener("click", onPushPairing);
   $("export_pairing").addEventListener("click", onExportPairing);
+  $("check_update").addEventListener("click", onCheckUpdate);
+  $("open_release").addEventListener("click", onOpenRelease);
   $("sign_method").addEventListener("change", onMethodChange);
   $("twofa_submit").addEventListener("click", function () {
     answerTwofa({ kind: "code", code: $("twofa_code").value.trim() });
@@ -420,6 +539,7 @@
 
   onMethodChange();
   loadLang(lang);
+  loadAppVersion();
   subscribeEvents();
   // Re-apply device list after strings load.
   setTimeout(refreshDevices, 300);

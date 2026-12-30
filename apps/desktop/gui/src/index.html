@@ -12,6 +12,8 @@
   header { display: flex; align-items: baseline; gap: 12px; margin-bottom: 20px; }
   header h1 { margin: 0; font-size: 24px; }
   header p { margin: 0; color: #8b98a5; }
+  .version { color: #8b98a5; font-size: 13px; font-variant-numeric: tabular-nums; }
+  #update_url { word-break: break-all; user-select: text; }
   #lang { margin-left: auto; }
   section { background: #182028; border-radius: 10px; padding: 16px; margin-bottom: 16px; }
   h2 { margin: 0 0 12px; font-size: 16px; }
@@ -48,6 +50,7 @@
 <body>
 <header>
   <h1 data-i18n="app.title">TSideload</h1>
+  <span id="app_version" class="version" hidden></span>
   <p data-i18n="app.subtitle">Free iOS sideloading</p>
   <select id="lang" aria-label="Language">
     <option value="en">English</option>
@@ -123,6 +126,20 @@
   <p id="pairing_msg" class="hint"></p>
 </section>
 
+<section>
+  <h2 data-i18n="update.title">About &amp; updates</h2>
+  <p class="hint">
+    <span data-i18n="update.current_version">Current version:</span>
+    <span id="about_version">—</span>
+  </p>
+  <div class="row">
+    <button id="check_update" class="secondary" data-i18n="update.check">Check for updates</button>
+    <button id="open_release" hidden data-i18n="update.open_release">Open release page</button>
+  </div>
+  <p id="update_msg" class="hint"></p>
+  <p id="update_url" class="hint" hidden></p>
+</section>
+
 <div id="twofa_modal" class="modal" hidden>
   <div class="modal-box">
     <h3 data-i18n="auth.twofa_title">Two-factor authentication</h3>
@@ -152,6 +169,7 @@
   </div>
 </div>
 
+<script src="update.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

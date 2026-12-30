@@ -370,6 +370,7 @@ async fn twofa_answer(
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             app.manage(PendingTwofa(Mutex::new(None)));
             Ok(())
